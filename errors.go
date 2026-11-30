@@ -298,3 +298,27 @@ func (m *ParseError) Is(target error) bool {
 func (m *ParseError) Unwrap() error {
 	return m.Err
 }
+
+// FormatError locates an AppendRuleset failure in the supplied records.
+type FormatError struct {
+	// Index is the zero-based index in the input slice.
+	Index int
+	// Line is the one-based source line, or zero when unknown.
+	Line int
+	// Err is the formatter or custom appender error.
+	Err error
+}
+
+// Error renders the record index, the source line when known, and the cause.
+func (m *FormatError) Error() string {
+	location := "record " + strconv.Itoa(m.Index)
+	if m.Line != 0 {
+		location += " (line " + strconv.Itoa(m.Line) + ")"
+	}
+	return location + ": " + m.Err.Error()
+}
+
+// Unwrap returns the cause.
+func (m *FormatError) Unwrap() error {
+	return m.Err
+}

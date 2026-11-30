@@ -3,6 +3,7 @@ package ipfw_test
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -346,19 +347,50 @@ func Test_Formatter_AppendRuleset_NewlinePerRecord(t *testing.T) {
 	require.Equal(t, "fw.conf:\n:trusted\n\n# blocking rules below\n", string(dst))
 }
 
-// verifies that a record a ruleset cannot hold fails the whole ruleset and
-// leaves the destination at its original length.
+// verifies that a later record failure identifies its slice index and source line.
 func Test_Formatter_AppendRuleset_ErrorLeavesDestination(t *testing.T) {
-	records := []ipfw.ParsedRecord{
-		parseOne(t, "# first"),
-		{Record: ipfw.Record{Kind: ipfw.RecordEOF}},
-		parseOne(t, ":trusted"),
-	}
-	dst := []byte("prefix")
+	parsed := collectRuleset(t, "# first\n\n:broken\n:unused\n")
+	parsed[2].Record.Label = "two words"
+	records := []ipfw.ParsedRecord{parsed[0], parsed[2], parsed[3]}
+	dst := append(make([]byte, 0, 64), "prefix"...)
 	out, err := ipfw.NewFormatter().AppendRuleset(dst, records)
-	require.ErrorIs(t, err, ipfw.ErrUnknownRecordKind)
+	require.ErrorIs(t, err, ipfw.ErrInvalidName)
+	var kind ipfw.ErrorKind
+	require.ErrorAs(t, err, &kind)
+	require.Equal(t, ipfw.ErrInvalidName, kind)
 	require.Equal(t, "prefix", string(out))
-	require.Equal(t, len("prefix"), cap(out))
+	require.Equal(t, cap(dst), cap(out))
+	require.Same(t, &dst[0], &out[0])
+	var formatErr *ipfw.FormatError
+	require.ErrorAs(t, err, &formatErr)
+	require.Equal(t, 1, formatErr.Index)
+	require.Equal(t, 3, formatErr.Line)
+	require.EqualError(t, err, "record 1 (line 3): invalid name or text")
+}
+
+// verifies that a ruleset error retains a custom appender's error and omits an unknown line.
+func Test_Formatter_AppendRuleset_CustomAppenderError(t *testing.T) {
+	cause := errors.New("custom option cannot be formatted")
+	appenderErr := &fs.PathError{Op: "format", Path: "custom", Err: cause}
+	formatter := ipfw.NewFormatter(ipfw.WithCustomOptAppender(
+		func(dst []byte, _ ipfw.Opt) ([]byte, error) {
+			return dst, appenderErr
+		},
+	))
+	record := instructionRecord()
+	record.Body.Options = []ipfw.Opt{{Kind: ipfw.OptCustom, Text: "custom"}}
+	records := []ipfw.ParsedRecord{parseOne(t, "# first"), record}
+	out, err := formatter.AppendRuleset([]byte("prefix"), records)
+	require.Equal(t, "prefix", string(out))
+	require.ErrorIs(t, err, cause)
+	var appenderCause *fs.PathError
+	require.ErrorAs(t, err, &appenderCause)
+	require.Same(t, appenderErr, appenderCause)
+	var formatErr *ipfw.FormatError
+	require.ErrorAs(t, err, &formatErr)
+	require.Equal(t, 1, formatErr.Index)
+	require.Zero(t, formatErr.Line)
+	require.EqualError(t, err, "record 1: format custom: custom option cannot be formatted")
 }
 
 // verifies the canonical action keywords, the alias ones folded, with the
