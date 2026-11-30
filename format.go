@@ -63,15 +63,15 @@ func (m *Formatter) AppendRecord(dst []byte, record ParsedRecord) ([]byte, error
 // AppendRuleset appends the records in order, one newline per record, so an
 // empty record contributes only its newline.
 //
-// On error the returned slice and its existing bytes are unchanged, while bytes
-// in unused capacity may hold attempted output.
+// A failure returns a *FormatError and leaves the original slice and its visible
+// bytes unchanged. Unused capacity may hold attempted output.
 func (m *Formatter) AppendRuleset(dst []byte, records []ParsedRecord) ([]byte, error) {
 	buf := dst
 	for idx := range records {
 		var err error
 		buf, err = m.appendRecord(buf, records[idx])
 		if err != nil {
-			return dst, err
+			return dst, &FormatError{Index: idx, Line: records[idx].Record.Line, Err: err}
 		}
 		buf = append(buf, '\n')
 	}
